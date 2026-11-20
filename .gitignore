@@ -1,0 +1,51 @@
+# Build trees
+/build/
+/cmake-build-*/
+/out/
+/compile_commands.json
+
+# CMake / compiler artifacts (if configured in-tree)
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Makefile
+*.o
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+
+# IDE / editor / language servers
+.idea/
+.vscode/
+*.user
+*.swp
+*~
+.cache/
+.clangd/
+.cmake/
+.cursor/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Local / secrets / runtime state
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+session.json
+settings.json
+
+# Test / coverage leftovers
+*.gcda
+*.gcno
+*.gcov
+coverage/
+*.log

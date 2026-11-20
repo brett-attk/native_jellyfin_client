@@ -34,18 +34,45 @@ Makefile
 .DS_Store
 Thumbs.db
 
-# Local / secrets / runtime state
+# ---------------------------------------------------------------------------
+# Logs — never commit (app.log, error.log, ctest leftovers, ad-hoc dumps)
+# ---------------------------------------------------------------------------
+*.log
+logs/
+**/app.log
+**/error.log
+
+# ---------------------------------------------------------------------------
+# Credentials / secrets / runtime session state
+# App normally writes these under XDG (~/.config, ~/.local/state); also ignore
+# copies if they are ever dropped into the working tree.
+# ---------------------------------------------------------------------------
 .env
 .env.*
+!.env.example
 *.pem
 *.key
+*.p12
+*.pfx
+*.token
 credentials.json
+**/credentials.json
+secrets.json
+**/secrets.json
+auth.json
+token.json
 session.json
+**/session.json
 settings.json
+**/settings.json
+
+# Accidental in-tree XDG / data dumps
+.jellyfin-cpp/
+jellyfin-cpp-config/
+jellyfin-cpp-state/
 
 # Test / coverage leftovers
 *.gcda
 *.gcno
 *.gcov
 coverage/
-*.log

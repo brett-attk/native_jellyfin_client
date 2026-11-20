@@ -1,3 +1,10 @@
+/**
+ * @file main_presenter.hpp
+ * @brief MVP coordinator: auth, navigation, playback, and Jellyfin session reports.
+ *
+ * Background work uses run_async(); results return via Glib::signal_idle.
+ * The destructor drains outstanding async work so Client is not used after free.
+ */
 #pragma once
 
 #include "infra/mpv_player.hpp"
@@ -60,6 +67,8 @@ class MainPresenter {
   void open_item(const api::MediaItem& item, bool push_current = false);
   void push_detail_frame();
   void navigate_back();
+  /** Primary poster URL for library-style cards (empty if no ImageTags.Primary). */
+  std::string library_image_url(const api::MediaItem& item) const;
   /** Ask resume vs start over when a saved position exists, then play. */
   void confirm_and_play(const api::MediaItem& item);
   void play_item(const api::MediaItem& item, bool resume);

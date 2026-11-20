@@ -1,3 +1,9 @@
+/**
+ * @file session_store.hpp
+ * @brief Persist / restore Jellyfin login (URL, user, token, device).
+ *
+ * Stored as JSON at Paths::session_file(). Password is never written.
+ */
 #pragma once
 
 #include "jellyfin/auth.hpp"

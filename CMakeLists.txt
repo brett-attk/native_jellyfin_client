@@ -1,3 +1,5 @@
+# Native Linux Jellyfin Client — GTK3 + libmpv (C++20).
+# Binary/target: jellyfin-cpp; also jellyfin_core, jellyfin_player, tests/.
 cmake_minimum_required(VERSION 3.16)
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" JF_VERSION_FILE)

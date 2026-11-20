@@ -1,3 +1,7 @@
+/**
+ * @file theme.hpp
+ * @brief Follow the desktop light/dark preference (GTK / Adwaita).
+ */
 #pragma once
 
 namespace jf {
@@ -9,3 +13,4 @@ void init_color_scheme();
 void refresh_color_scheme();
 
 }  // namespace jf
+

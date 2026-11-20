@@ -1,3 +1,10 @@
+/**
+ * @file client.hpp
+ * @brief Thread-safe Jellyfin REST client (libcurl + nlohmann/json).
+ *
+ * All public methods may be called from worker threads. UI code must marshal
+ * results back to the GTK main loop (see MainPresenter::run_async).
+ */
 #pragma once
 
 #include "jellyfin/auth.hpp"
@@ -33,6 +40,7 @@ class Client {
   std::pair<std::optional<AuthResult>, std::optional<ClientError>> authenticate(
       const std::string& username, const std::string& password);
 
+  /** Lightweight System/Info/Public (or similar) reachability check. */
   std::pair<std::optional<std::string>, std::optional<ClientError>> ping();
 
   std::pair<std::optional<std::vector<MediaItem>>, std::optional<ClientError>>
@@ -57,6 +65,10 @@ class Client {
   std::pair<std::optional<std::vector<MediaItem>>, std::optional<ClientError>>
   get_seasons(const std::string& series_id);
 
+  /**
+   * List episodes for a season. When @p series_id is empty, falls back to
+   * children of @p season_id (ParentId).
+   */
   std::pair<std::optional<std::vector<MediaItem>>, std::optional<ClientError>>
   get_episodes(const std::string& series_id, const std::string& season_id);
 
@@ -91,7 +103,6 @@ class Client {
   std::string subtitle_stream_url(const std::string& item_id,
                                   const std::string& media_source_id,
                                   const MediaStream& stream) const;
-  std::string auth_header_value() const;
 
  private:
   std::pair<std::optional<nlohmann::json>, std::optional<ClientError>> request(

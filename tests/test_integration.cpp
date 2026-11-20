@@ -29,6 +29,10 @@ void require_integration_ready() {
   if (skip_integration_requested()) {
     SKIP("JELLYFIN_SKIP_INTEGRATION is set");
   }
+  if (integration_credentials_missing()) {
+    SKIP("Set JELLYFIN_TEST_URL / JELLYFIN_TEST_USER / JELLYFIN_TEST_PASSWORD "
+         "(e.g. copy .env.example → .env); credentials are not stored in git");
+  }
   const auto url = test_server_url();
   if (!http_reachable(url + "/System/Info/Public") &&
       !http_reachable(url + "/System/Ping")) {

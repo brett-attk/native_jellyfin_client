@@ -1,3 +1,7 @@
+/**
+ * @file constants.hpp
+ * @brief Shared timing, layout, HTTP, and cache knobs for the desktop client.
+ */
 #pragma once
 
 #include <cstddef>

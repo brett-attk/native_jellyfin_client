@@ -1,3 +1,7 @@
+/**
+ * @file ui_debug.hpp
+ * @brief Optional on-widget id badges (Developer → Debug Mode).
+ */
 #pragma once
 
 #include <string>

@@ -1,3 +1,7 @@
+/**
+ * @file playback_bar.hpp
+ * @brief Player chrome: title, seek bar, time labels, play/pause.
+ */
 #pragma once
 
 #include <functional>

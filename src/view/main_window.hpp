@@ -1,3 +1,10 @@
+/**
+ * @file main_window.hpp
+ * @brief Top-level window: menus, nav, content stack (library / detail / player).
+ *
+ * Owns MainPresenter. Pages are named children of content_stack_: "library",
+ * "detail", and "player".
+ */
 #pragma once
 
 #include "infra/mpv_player.hpp"
@@ -19,8 +26,6 @@ class MainPresenter;
 
 class MainWindow : public Gtk::ApplicationWindow {
  public:
-  using ViewSelectedCb = std::function<void(const api::MediaItem& view)>;
-
   MainWindow();
   ~MainWindow() override;
 
@@ -31,7 +36,9 @@ class MainWindow : public Gtk::ApplicationWindow {
   Gtk::Stack& content_stack() { return content_stack_; }
   Gtk::SearchEntry& search_entry() { return search_entry_; }
 
+  /** Switch visible stack page: "library", "detail", or "player". */
   void show_page(const std::string& name);
+  /** Show/hide menu + nav chrome (hidden during fullscreen watch). */
   void set_chrome_visible(bool visible);
   void set_nav_sensitive(bool sensitive);
   void show_error(const std::string& message);

@@ -87,30 +87,20 @@ DetailView::DetailView() : Gtk::Box(Gtk::ORIENTATION_VERTICAL, 8) {
   top->pack_start(*info, Gtk::PACK_EXPAND_WIDGET);
   pack_start(*top, Gtk::PACK_SHRINK);
 
-  children_heading_.set_halign(Gtk::ALIGN_START);
-  UiDebug::tag(children_heading_, "page.detail.children.heading");
-  pack_start(children_heading_, Gtk::PACK_SHRINK);
-
-  auto* scroll = Gtk::manage(new Gtk::ScrolledWindow());
-  scroll->set_policy(Gtk::POLICY_AUTOMATIC, Gtk::POLICY_AUTOMATIC);
-  scroll->set_min_content_height(200);
-  UiDebug::tag(*scroll, "page.detail.children.scroll");
-  children_list_.set_selection_mode(Gtk::SELECTION_SINGLE);
-  UiDebug::tag(children_list_, "page.detail.children");
-  children_list_.signal_row_activated().connect([this](Gtk::ListBoxRow* row) {
-    if (!row || !on_child_) {
-      return;
-    }
-    const int index = row->get_index();
-    if (index >= 0 && static_cast<size_t>(index) < child_items_.size()) {
-      const auto& child = child_items_[static_cast<size_t>(index)];
-      JF_LOG_INFO("detail", "child_activate", "id", child.id, "name",
-                  child.name, "type", child.type);
-      on_child_(child);
+  // Same card grid as page.library (embedded — no extra page chrome).
+  children_library_.set_border_width(0);
+  children_library_.set_hexpand(true);
+  children_library_.set_vexpand(true);
+  UiDebug::tag(children_library_, "page.detail.children");
+  children_library_.set_item_activated([this](const api::MediaItem& item) {
+    JF_LOG_INFO("detail", "child_activate", "id", item.id, "name", item.name,
+                "type", item.type);
+    if (on_child_) {
+      on_child_(item);
     }
   });
-  scroll->add(children_list_);
-  pack_start(*scroll, Gtk::PACK_EXPAND_WIDGET);
+  pack_start(children_library_, Gtk::PACK_EXPAND_WIDGET);
+  children_library_.hide();
 }
 
 void DetailView::set_item(const api::MediaItem& item,
@@ -162,33 +152,27 @@ void DetailView::set_item(const api::MediaItem& item,
 }
 
 void DetailView::set_children(const std::vector<api::MediaItem>& children,
-                              const std::string& heading) {
-  children_heading_.set_text(heading);
+                              const std::string& heading,
+                              const ImageUrlFn& image_url_for) {
   child_items_ = children;
-  for (auto* child : children_list_.get_children()) {
-    children_list_.remove(*child);
+  children_heading_ = heading;
+
+  if (children.empty() && heading.empty()) {
+    children_library_.hide();
+    children_library_.set_items({}, {});
+    return;
   }
-  for (const auto& item : child_items_) {
-    auto* row = Gtk::manage(new Gtk::ListBoxRow());
-    auto* label = Gtk::manage(new Gtk::Label());
-    std::string text = item.name;
-    if (item.type == "Episode" && item.index_number > 0) {
-      text = "E" + std::to_string(item.index_number) + " · " + item.name;
-    }
-    label->set_text(text);
-    label->set_halign(Gtk::ALIGN_START);
-    label->set_margin_start(8);
-    label->set_margin_top(6);
-    label->set_margin_bottom(6);
-    const std::string row_id =
-        item.id.empty() ? ("page.detail.child." + item.name)
-                        : ("page.detail.child." + item.id);
-    UiDebug::tag(*row, row_id);
-    UiDebug::tag(*label, row_id + ".label");
-    row->add(*label);
-    children_list_.append(*row);
+
+  children_library_.show();
+  if (heading == "Loading…") {
+    children_library_.set_heading("");
+    children_library_.set_items({}, {});
+    children_library_.set_status("Loading…");
+    return;
   }
-  children_list_.show_all();
+
+  children_library_.set_heading(heading);
+  children_library_.set_items(children, image_url_for);
   if (UiDebug::enabled()) {
     UiDebug::refresh(*this);
   }

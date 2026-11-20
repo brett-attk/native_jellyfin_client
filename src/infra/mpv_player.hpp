@@ -1,3 +1,10 @@
+/**
+ * @file mpv_player.hpp
+ * @brief libmpv playback wrapper with a single worker thread for all API calls.
+ *
+ * The video surface is an X11 window id from the GTK EventBox. Prefer
+ * GDK_BACKEND=x11 so embedding works under Wayland compositors.
+ */
 #pragma once
 
 #include <atomic>
@@ -15,6 +22,7 @@ struct mpv_event;
 
 namespace jf {
 
+/** One audio or subtitle track reported by mpv. */
 struct MediaTrack {
   int id = 0;
   std::string type;  // audio, sub

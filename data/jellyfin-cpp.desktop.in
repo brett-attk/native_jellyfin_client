@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Jellyfin
+Name=Native Linux Jellyfin Client
 GenericName=Jellyfin Media Client
-Comment=Native GTK Jellyfin client with libmpv
+Comment=GTK 3 + libmpv desktop client for Jellyfin
 Exec=env GDK_BACKEND=x11 jellyfin-cpp
 Icon=jellyfin-cpp
 Terminal=false

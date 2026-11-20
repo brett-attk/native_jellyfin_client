@@ -1,3 +1,7 @@
+/**
+ * @file connect_dialog.hpp
+ * @brief Server login dialog with optional LAN discovery.
+ */
 #pragma once
 
 #include <functional>
@@ -8,6 +12,7 @@
 
 namespace jf {
 
+/** Credentials + URL collected when the user clicks Connect. */
 struct ConnectResult {
   std::string server_url;
   std::string username;
@@ -24,7 +29,7 @@ class ConnectDialog : public Gtk::Dialog {
   void set_error(const std::string& message);
   void set_busy(bool busy);
 
-  // Invoked when user clicks Connect with valid fields.
+  /** Invoked when the user clicks Connect with valid fields. */
   void set_connect_handler(ConnectCb cb) { on_connect_ = std::move(cb); }
 
  private:
@@ -41,6 +46,7 @@ class ConnectDialog : public Gtk::Dialog {
   Gtk::Button* discover_btn_ = nullptr;
   Gtk::Button* connect_btn_ = nullptr;
   ConnectCb on_connect_;
+  /** Shared flag so discovery callbacks no-op after the dialog is destroyed. */
   std::shared_ptr<bool> alive_;
 };
 

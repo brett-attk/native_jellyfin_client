@@ -1,7 +1,10 @@
+/**
+ * @file playback_quality.hpp
+ * @brief Bitrate presets and labels for Playback → Quality.
+ */
 #pragma once
 
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace jf {
@@ -28,6 +31,7 @@ inline const std::vector<QualityPreset>& quality_presets() {
   return kPresets;
 }
 
+/** Human label for a stored bitrate (known preset or formatted Mbps/kbps). */
 inline std::string quality_label(int max_bitrate_bps) {
   for (const auto& p : quality_presets()) {
     if (p.max_bitrate_bps == max_bitrate_bps) {

@@ -569,11 +569,19 @@ void MainPresenter::navigate_back() {
     window_.detail().set_item(
         frame.item,
         client_.image_url(frame.item.id, constants::kDetailImageRequestWidth));
-    window_.detail().set_children(frame.children, frame.children_heading);
+    window_.detail().set_children(
+        frame.children, frame.children_heading,
+        [this](const api::MediaItem& it) { return library_image_url(it); });
     return;
   }
   JF_LOG_INFO("nav", "detail_back_to", "page", last_page_);
   window_.show_page(last_page_);
+}
+
+std::string MainPresenter::library_image_url(const api::MediaItem& item) const {
+  return item.has_primary_image
+             ? client_.image_url(item.id, constants::kLibraryImageRequestWidth)
+             : std::string{};
 }
 
 void MainPresenter::open_item(const api::MediaItem& item_ref, bool push_current) {
@@ -599,53 +607,57 @@ void MainPresenter::open_item(const api::MediaItem& item_ref, bool push_current)
   window_.detail().set_children({}, "Loading…");
 
   auto alive = alive_;
+  auto image_url = [this](const api::MediaItem& it) {
+    return library_image_url(it);
+  };
   if (item.type == "Series") {
-    run_async([this, alive, series = item] {
+    run_async([this, alive, series = item, image_url] {
       auto [seasons, err] = client_.get_seasons(series.id);
       Glib::signal_idle().connect_once(
-          [this, alive, seasons = std::move(seasons), err]() mutable {
+          [this, alive, seasons = std::move(seasons), err, image_url]() mutable {
             if (!alive->load()) return;
             if (err) {
               window_.show_error(err->message);
               return;
             }
-            window_.detail().set_children(*seasons, "Seasons");
+            window_.detail().set_children(*seasons, "Seasons", image_url);
           });
     });
     return;
   }
 
   if (item.type == "Season") {
-    run_async([this, alive, season = item] {
+    run_async([this, alive, season = item, image_url] {
       // Use season id as ParentId when SeriesId is absent (common on season
       // DTOs); get_episodes handles that fallback.
       JF_LOG_INFO("nav", "load_episodes", "season_id", season.id, "series_id",
                   season.series_id);
       auto [eps, err] = client_.get_episodes(season.series_id, season.id);
       Glib::signal_idle().connect_once(
-          [this, alive, eps = std::move(eps), err]() mutable {
+          [this, alive, eps = std::move(eps), err, image_url]() mutable {
             if (!alive->load()) return;
             if (err) {
               window_.show_error(err->message);
               return;
             }
-            window_.detail().set_children(*eps, "Episodes");
+            window_.detail().set_children(*eps, "Episodes", image_url);
           });
     });
     return;
   }
 
   if (item.type == "BoxSet") {
-    run_async([this, alive, box = item] {
+    run_async([this, alive, box = item, image_url] {
       auto [items, err] = client_.get_items(box.id, "", 0, 200);
       Glib::signal_idle().connect_once(
-          [this, alive, box, items = std::move(items), err]() mutable {
+          [this, alive, box, items = std::move(items), err,
+           image_url]() mutable {
             if (!alive->load()) return;
             if (err) {
               window_.show_error(err->message);
               return;
             }
-            window_.detail().set_children(*items, "In collection");
+            window_.detail().set_children(*items, "In collection", image_url);
           });
     });
     return;
@@ -664,10 +676,8 @@ void MainPresenter::open_item(const api::MediaItem& item_ref, bool push_current)
       window_.show_page("library");
       last_page_ = "library";
       window_.library().set_heading(parent.name);
-      window_.library().set_items(*items, [this](const api::MediaItem& it) {
-        return it.has_primary_image ? client_.image_url(it.id, constants::kLibraryImageRequestWidth)
-                                    : std::string{};
-      });
+      window_.library().set_items(
+          *items, [this](const api::MediaItem& it) { return library_image_url(it); });
     });
   });
 }

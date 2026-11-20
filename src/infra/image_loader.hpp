@@ -1,3 +1,10 @@
+/**
+ * @file image_loader.hpp
+ * @brief Async primary-image download with memory + disk cache.
+ *
+ * Used by LibraryView (and DetailView’s child grid) so posters load off the
+ * UI thread and survive scroll-away / scroll-back via cache.
+ */
 #pragma once
 
 #include <atomic>

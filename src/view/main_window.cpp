@@ -97,7 +97,7 @@ std::string track_label(const MediaTrack& t) {
 }  // namespace
 
 MainWindow::MainWindow() : Gtk::ApplicationWindow() {
-  set_title("Jellyfin");
+  set_title("Native Linux Jellyfin Client");
   set_default_size(1280, 720);
   set_border_width(0);
   if (auto icon = load_app_icon(256)) {
@@ -284,10 +284,15 @@ void MainWindow::build_menu_bar() {
   help_root->set_submenu(*help_menu);
   menu_bar_.append(*help_root);
 
+  auto* open_logs = Gtk::manage(new Gtk::MenuItem("Open log file…"));
+  open_logs->signal_activate().connect([this] { open_log_file(*this); });
+  help_menu->append(*open_logs);
+
   auto* about = Gtk::manage(new Gtk::MenuItem("About"));
   about->signal_activate().connect([this] { show_about_dialog(*this); });
   help_menu->append(*about);
   UiDebug::tag(*help_root, "menu.help");
+  UiDebug::tag(*open_logs, "menu.help.open_log");
   UiDebug::tag(*about, "menu.help.about");
 }
 

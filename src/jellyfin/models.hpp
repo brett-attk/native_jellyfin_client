@@ -1,12 +1,20 @@
+/**
+ * @file models.hpp
+ * @brief Jellyfin DTO mirrors used by the REST client and UI.
+ *
+ * These are intentionally lean — only fields the desktop client needs for
+ * browsing, detail, and playback. Tick values use Jellyfin’s 10_000_000 ticks
+ * per second convention.
+ */
 #pragma once
 
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <vector>
 
 namespace jf::api {
 
+/** Per-user progress for an item (from UserData on BaseItemDto). */
 struct UserData {
   int64_t playback_position_ticks = 0;
   int64_t play_count = 0;
@@ -14,11 +22,15 @@ struct UserData {
   double played_percentage = 0.0;
 };
 
+/**
+ * Library / media item (subset of BaseItemDto).
+ * @p type is Movie, Series, Season, Episode, Folder, CollectionFolder, BoxSet, …
+ */
 struct MediaItem {
   std::string id;
   std::string name;
-  std::string type;  // Movie, Series, Season, Episode, Folder, CollectionFolder...
-  std::string collection_type;  // movies, tvshows, ...
+  std::string type;
+  std::string collection_type;  // movies, tvshows, …
   std::string overview;
   std::string series_name;
   std::string series_id;
@@ -31,6 +43,7 @@ struct MediaItem {
   UserData user_data;
 };
 
+/** Result of Users/AuthenticateByName. */
 struct AuthResult {
   std::string access_token;
   std::string user_id;
@@ -38,6 +51,7 @@ struct AuthResult {
   std::string server_name;
 };
 
+/** One MediaStream from a MediaSource (audio / video / subtitle). */
 struct MediaStream {
   int index = -1;
   std::string type;  // Audio, Video, Subtitle
@@ -52,6 +66,7 @@ struct MediaStream {
   bool is_forced = false;
 };
 
+/** One playable MediaSource from PlaybackInfo. */
 struct MediaSource {
   std::string id;
   std::string path;
@@ -64,11 +79,13 @@ struct MediaSource {
   std::vector<MediaStream> media_streams;
 };
 
+/** Items/{id}/PlaybackInfo response (session id + sources). */
 struct PlaybackInfo {
   std::string play_session_id;
   std::vector<MediaSource> media_sources;
 };
 
+/** Transport / HTTP / parse failure from Client. */
 struct ClientError {
   std::string message;
   long http_status = 0;

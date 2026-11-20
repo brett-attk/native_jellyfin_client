@@ -4,6 +4,8 @@
 #include "infra/logging.hpp"
 #include "infra/ui_debug.hpp"
 
+#include <gdk/gdk.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -72,6 +74,57 @@ Glib::RefPtr<Gdk::Pixbuf> scale_cover(const Glib::RefPtr<Gdk::Pixbuf>& src,
   const int ch = std::min(target_h, nh);
   auto cropped = Gdk::Pixbuf::create_subpixbuf(scaled, x, y, cw, ch);
   return cropped ? cropped->copy() : Glib::RefPtr<Gdk::Pixbuf>{};
+}
+
+/** Same dimensions as real posters; reused for missing / failed primary art. */
+Glib::RefPtr<Gdk::Pixbuf> missing_image_placeholder(int w, int h) {
+  static Glib::RefPtr<Gdk::Pixbuf> cached;
+  static int cached_w = 0;
+  static int cached_h = 0;
+  if (cached && cached_w == w && cached_h == h) {
+    return cached;
+  }
+  if (w <= 0 || h <= 0) {
+    return {};
+  }
+
+  auto surface = Cairo::ImageSurface::create(Cairo::FORMAT_ARGB32, w, h);
+  auto cr = Cairo::Context::create(surface);
+  cr->set_source_rgb(0.20, 0.20, 0.22);
+  cr->paint();
+  cr->set_source_rgb(0.34, 0.34, 0.37);
+  cr->set_line_width(1.0);
+  cr->rectangle(0.5, 0.5, w - 1.0, h - 1.0);
+  cr->stroke();
+
+  auto layout = Pango::Layout::create(cr);
+  Pango::FontDescription font;
+  font.set_family("Sans");
+  font.set_size(11 * PANGO_SCALE);
+  layout->set_font_description(font);
+  layout->set_width(std::max(1, w - 16) * PANGO_SCALE);
+  layout->set_alignment(Pango::ALIGN_CENTER);
+  layout->set_wrap(Pango::WRAP_WORD);
+  layout->set_text("Image not found");
+  int tw = 0;
+  int th = 0;
+  layout->get_pixel_size(tw, th);
+  cr->set_source_rgb(0.72, 0.72, 0.75);
+  cr->move_to(std::max(0.0, (w - tw) / 2.0), std::max(0.0, (h - th) / 2.0));
+  layout->show_in_cairo_context(cr);
+
+  cached = Glib::wrap(gdk_pixbuf_get_from_surface(surface->cobj(), 0, 0, w, h));
+  cached_w = w;
+  cached_h = h;
+  return cached;
+}
+
+void apply_missing_placeholder(Gtk::Image& image) {
+  if (auto pix = missing_image_placeholder(constants::kLibraryPosterWidth,
+                                           constants::kLibraryPosterHeight)) {
+    image.set(pix);
+    image.queue_draw();
+  }
 }
 
 }  // namespace
@@ -477,8 +530,7 @@ void LibraryView::bind_card(Card& card, std::size_t index) {
 }
 
 void LibraryView::request_card_image(Card& card) {
-  if (card.image_url.empty() || !card.image || !card.has_art ||
-      !card.bind_token) {
+  if (!card.image || !card.has_art || !card.bind_token) {
     return;
   }
   if (card.has_art->load() || card.image->get_pixbuf()) {
@@ -487,7 +539,16 @@ void LibraryView::request_card_image(Card& card) {
     }
     return;
   }
+  constexpr int kPosterW = constants::kLibraryPosterWidth;
+  constexpr int kPosterH = constants::kLibraryPosterHeight;
+  if (card.image_url.empty()) {
+    apply_missing_placeholder(*card.image);
+    card.has_art->store(true);
+    return;
+  }
   if (!image_gen_) {
+    apply_missing_placeholder(*card.image);
+    card.has_art->store(true);
     return;
   }
   const std::uint64_t gen = image_gen_->load();
@@ -495,13 +556,11 @@ void LibraryView::request_card_image(Card& card) {
   Gtk::Image* image = card.image;
   auto has_art = card.has_art;
   auto bind_token = card.bind_token;
-  constexpr int kPosterW = constants::kLibraryPosterWidth;
-  constexpr int kPosterH = constants::kLibraryPosterHeight;
   ImageLoader::load_url(
       card.image_url, constants::kLibraryImageRequestWidth,
       [image, has_art, bind_token, expected_bind](
           Glib::RefPtr<Gdk::Pixbuf> pix) {
-        if (!image || !pix || !has_art || !bind_token) {
+        if (!image || !has_art || !bind_token) {
           return;
         }
         if (bind_token->load() != expected_bind) {
@@ -510,11 +569,16 @@ void LibraryView::request_card_image(Card& card) {
         if (has_art->load()) {
           return;
         }
-        if (auto cover = scale_cover(pix, kPosterW, kPosterH)) {
-          image->set(cover);
-          has_art->store(true);
-          image->queue_draw();
+        if (pix) {
+          if (auto cover = scale_cover(pix, kPosterW, kPosterH)) {
+            image->set(cover);
+            has_art->store(true);
+            image->queue_draw();
+            return;
+          }
         }
+        apply_missing_placeholder(*image);
+        has_art->store(true);
       },
       image_gen_, gen);
 }

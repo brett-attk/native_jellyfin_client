@@ -1,3 +1,7 @@
+/**
+ * @file app.cpp
+ * @brief Gtk::Application lifecycle (startup theme/icon, activate main window).
+ */
 #include "app.hpp"
 
 #include "infra/app_icon.hpp"

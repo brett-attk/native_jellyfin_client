@@ -1,8 +1,9 @@
 #include "jellyfin/client.hpp"
 
-#include "jellyfin/parse.hpp"
 #include "infra/constants.hpp"
 #include "infra/logging.hpp"
+#include "jellyfin/parse.hpp"
+#include "model/playback_quality.hpp"
 
 #include <curl/curl.h>
 
@@ -70,7 +71,7 @@ std::string url_encode(CURL* curl, const std::string& value) {
 }
 
 nlohmann::json device_profile_for_bitrate(int max_bitrate_bps) {
-  const int cap = max_bitrate_bps > 0 ? max_bitrate_bps : 120000000;
+  const int cap = jf::effective_max_streaming_bitrate(max_bitrate_bps);
   const bool prefer_direct = max_bitrate_bps <= 0;
   return {
       {"Name", "jellyfin-cpp"},
@@ -175,11 +176,6 @@ void Client::set_token(std::string token, std::string user_id) {
   std::lock_guard<std::mutex> lock(mutex_);
   token_ = std::move(token);
   user_id_ = std::move(user_id);
-}
-
-std::string Client::auth_header_value() const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  return authorization_header(device_, token_);
 }
 
 std::pair<std::optional<nlohmann::json>, std::optional<ClientError>>
@@ -507,7 +503,7 @@ Client::get_playback_info(const std::string& item_id, int64_t start_ticks,
     std::lock_guard<std::mutex> lock(mutex_);
     uid = user_id_;
   }
-  const int cap = max_bitrate_bps > 0 ? max_bitrate_bps : 120000000;
+  const int cap = jf::effective_max_streaming_bitrate(max_bitrate_bps);
   const bool auto_quality = max_bitrate_bps <= 0;
   nlohmann::json body = {
       {"DeviceProfile", device_profile_for_bitrate(max_bitrate_bps)},

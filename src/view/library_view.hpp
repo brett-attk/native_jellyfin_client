@@ -1,3 +1,11 @@
+/**
+ * @file library_view.hpp
+ * @brief Lazy portrait-card grid for libraries, search, and detail children.
+ *
+ * Realizes only viewport + overscan rows (lazy VStack). Primary art loads for
+ * realized cards; missing art shows an “Image not found” placeholder.
+ * Scroll position is remembered across map/unmap (detail / player).
+ */
 #pragma once
 
 #include "infra/image_loader.hpp"
@@ -16,7 +24,7 @@
 namespace jf {
 
 /**
- * Single reusable library page (page.library).
+ * Single reusable library page (page.library) and detail child grid.
  *
  * Lazy VStack: a vertical stack with top/bottom spacers and only the rows
  * near the viewport realized. Each row is a horizontal strip of fixed-size

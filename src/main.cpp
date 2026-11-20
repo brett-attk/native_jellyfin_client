@@ -1,3 +1,7 @@
+/**
+ * @file main.cpp
+ * @brief Process entry: locale / GDK backend, logging, then GTK app loop.
+ */
 #include "app.hpp"
 #include "infra/logging.hpp"
 

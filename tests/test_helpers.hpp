@@ -1,3 +1,11 @@
+/**
+ * @file test_helpers.hpp
+ * @brief Shared helpers for unit / UI / integration tests.
+ *
+ * Live integration requires JELLYFIN_TEST_URL / JELLYFIN_TEST_USER /
+ * JELLYFIN_TEST_PASSWORD (e.g. from a gitignored .env). Set
+ * JELLYFIN_SKIP_INTEGRATION=1 to skip live tests entirely.
+ */
 #pragma once
 
 #include "jellyfin/client.hpp"
@@ -18,17 +26,29 @@ inline std::string env_or(const char* key, const char* fallback) {
   return fallback;
 }
 
-/** Live server defaults for this workspace; override with env vars. */
+/**
+ * Live server URL — set JELLYFIN_TEST_URL (e.g. via a local gitignored .env).
+ * No credentials or LAN hosts are hardcoded in the repository.
+ */
 inline std::string test_server_url() {
-  return env_or("JELLYFIN_TEST_URL", "http://192.168.1.26:8096");
+  return env_or("JELLYFIN_TEST_URL", "");
 }
+/** Live server username — set JELLYFIN_TEST_USER. */
 inline std::string test_username() {
-  return env_or("JELLYFIN_TEST_USER", "phone");
+  return env_or("JELLYFIN_TEST_USER", "");
 }
+/** Live server password — set JELLYFIN_TEST_PASSWORD (never commit this). */
 inline std::string test_password() {
-  return env_or("JELLYFIN_TEST_PASSWORD", "phone");
+  return env_or("JELLYFIN_TEST_PASSWORD", "");
 }
 
+/** True when env credentials for live tests are incomplete. */
+inline bool integration_credentials_missing() {
+  return test_server_url().empty() || test_username().empty() ||
+         test_password().empty();
+}
+
+/** True when JELLYFIN_SKIP_INTEGRATION is set to a truthy value. */
 inline bool skip_integration_requested() {
   if (const char* v = std::getenv("JELLYFIN_SKIP_INTEGRATION")) {
     return v[0] == '1' || v[0] == 'y' || v[0] == 'Y' || v[0] == 't' ||
@@ -41,6 +61,7 @@ inline size_t discard_write(char*, size_t size, size_t nmemb, void*) {
   return size * nmemb;
 }
 
+/** HEAD/GET reachability probe used to skip integration when the server is down. */
 inline bool http_reachable(const std::string& url, long timeout_sec = 3) {
   CURL* curl = curl_easy_init();
   if (!curl) {
@@ -66,6 +87,7 @@ struct StreamProbe {
   curl_off_t bytes = 0;
 };
 
+/** Range GET a few KB of a stream URL (playback URL smoke test). */
 inline StreamProbe probe_stream(const std::string& url,
                                 long timeout_sec = 15) {
   StreamProbe out;
@@ -92,6 +114,7 @@ inline StreamProbe probe_stream(const std::string& url,
   return out;
 }
 
+/** Full GET probe (status + content-type + bytes downloaded). */
 inline StreamProbe probe_url(const std::string& url, long timeout_sec = 10) {
   StreamProbe out;
   CURL* curl = curl_easy_init();
@@ -116,6 +139,7 @@ inline StreamProbe probe_url(const std::string& url, long timeout_sec = 10) {
   return out;
 }
 
+/** Authenticate @p client against the configured test server (throws on failure). */
 inline void authenticate_test_client(api::Client& client) {
   api::DeviceInfo device;
   device.client = "jellyfin-cpp-tests";

@@ -1,3 +1,7 @@
+/**
+ * @file paths.cpp
+ * @brief Resolve XDG config / state / cache paths for jellyfin-cpp.
+ */
 #include "infra/paths.hpp"
 
 #include <cstdlib>
@@ -59,8 +63,5 @@ fs::path Paths::log_file() {
   return state_dir() / "app.log";
 }
 
-fs::path Paths::error_log_file() {
-  return log_file();
-}
-
 }  // namespace jf
+

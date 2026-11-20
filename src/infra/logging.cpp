@@ -237,20 +237,4 @@ void log_write(
   log_write(level, component, event, converted, file, line);
 }
 
-void log_info(const std::string& message) {
-  log_write(LogLevel::Info, "app", "msg", {{"text", message}});
-}
-
-void log_warning(const std::string& message) {
-  log_write(LogLevel::Warning, "app", "msg", {{"text", message}});
-}
-
-void log_error(const std::string& message) {
-  log_write(LogLevel::Error, "app", "msg", {{"text", message}});
-}
-
-void log_exception(const std::string& message) {
-  log_write(LogLevel::Error, "app", "exception", {{"err", message}});
-}
-
 }  // namespace jf

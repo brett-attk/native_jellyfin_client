@@ -1,3 +1,10 @@
+/**
+ * @file logging.hpp
+ * @brief Structured file logging with JF_LOG_* macros.
+ *
+ * Lines append to Paths::log_file() (or a path passed to setup_logging).
+ * WARNING/ERROR also mirror to stderr. Set JF_LOG_LEVEL=debug for DEBUG lines.
+ */
 #pragma once
 
 #include <filesystem>
@@ -39,12 +46,6 @@ void log_write(LogLevel level, std::string_view component, std::string_view even
 void log_write(LogLevel level, std::string_view component, std::string_view event,
                const std::vector<std::pair<std::string, std::string>>& fields,
                const char* file = nullptr, int line = 0);
-
-// Backward-compatible free-form helpers (component=app).
-void log_info(const std::string& message);
-void log_warning(const std::string& message);
-void log_error(const std::string& message);
-void log_exception(const std::string& message);
 
 namespace detail {
 

@@ -166,7 +166,8 @@ void ConnectDialog::on_connect_clicked() {
   }
   if (result.server_url.empty() || result.username.empty()) {
     set_error("Server URL and username are required.");
-    JF_LOG_WARN("auth", "connect_validation_failed");
+    JF_LOG_WARN("auth", "connect_validation_failed", "missing",
+                result.server_url.empty() ? "server_url" : "username");
     return;
   }
   JF_LOG_INFO("auth", "connect_submitted", "user", result.username, "server",

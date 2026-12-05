@@ -8,12 +8,14 @@
 #pragma once
 
 #include "infra/mpv_player.hpp"
+#include "infra/system_volume.hpp"
 #include "jellyfin/client.hpp"
 #include "jellyfin/models.hpp"
 #include "model/settings.hpp"
 #include "view/connect_dialog.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
@@ -39,9 +41,19 @@ class MainPresenter {
 
   void toggle_pause();
   void stop_playback();
+  /** Nav "Now Playing": return to the loaded (paused) title. */
+  void show_now_playing();
+  /**
+   * The player page was just left: pause the loaded title (kept for Now
+   * Playing), cancel a title that is still loading, or reset the page if
+   * nothing is loaded.
+   */
+  void on_player_left();
   void seek_fraction(double fraction);
   void volume_up();
   void volume_down();
+  /** Player volume slider moved (0–100); saving is debounced. */
+  void volume_changed(int volume);
   void mute_toggled(bool muted);
   void osc_toggled(bool enabled);
   void fullscreen_clicked();
@@ -122,10 +134,32 @@ class MainPresenter {
     bool last_reported_paused = false;
   };
   PlaybackState playback_;
+  /** play_item() is resolving the stream (page shown, nothing playing yet). */
+  bool play_pending_ = false;
   /** Bumped on stop / new play so stale async + mpv callbacks are ignored. */
   std::atomic<std::uint64_t> playback_gen_{0};
   sigc::connection progress_conn_;
   sigc::connection resize_debounce_conn_;
+  sigc::connection volume_save_conn_;
+  /** Mirror the effective volume/mute into the player slider and the menu. */
+  void sync_volume_ui();
+  /** Apply a volume level from any control (slider, keys, menu). */
+  void apply_volume(int volume);
+  /** System sink changed (GTK thread). */
+  void on_system_volume(int percent, bool muted);
+  int current_volume() const;
+  bool current_muted() const;
+
+  /**
+   * Volume follows the system output once libpulse reports the default sink
+   * (use_system_volume_); until then, or without a sound server, mpv's own
+   * volume is used and saved in settings.
+   */
+  SystemVolume system_volume_;
+  bool use_system_volume_ = false;
+  int system_percent_ = 0;
+  bool system_muted_ = false;
+  std::chrono::steady_clock::time_point last_local_volume_change_{};
   bool ui_fullscreen_ = false;
 
   std::mutex async_mutex_;
@@ -135,7 +169,10 @@ class MainPresenter {
   std::atomic<double> pending_time_pos_{0.0};
   std::atomic<double> pending_time_dur_{0.0};
 
-  /** Stop player + wipe UI/session state (leave player or switch titles). */
+  /**
+   * Stop player + wipe UI/session state (title ended, switch titles,
+   * disconnect). Also hides the Now Playing button.
+   */
   void reset_player_session();
 };
 

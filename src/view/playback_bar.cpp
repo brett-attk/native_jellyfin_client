@@ -90,6 +90,31 @@ constexpr const char* kBarCss = R"(
   background-color: #1e1e22;
   box-shadow: inset 0 2px 6px alpha(#000000, 0.55);
 }
+.playback-bar .volume-toggle {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: none;
+  background-image: none;
+  background-color: transparent;
+  box-shadow: none;
+  color: alpha(#ffffff, 0.75);
+}
+.playback-bar .volume-toggle:hover {
+  color: #ffffff;
+  background-color: alpha(#ffffff, 0.08);
+}
+.playback-bar .volume-toggle image {
+  color: inherit;
+  -gtk-icon-shadow: none;
+}
+.playback-bar scale.volume-scale {
+  margin: 0 0 0 2px;
+  min-width: 110px;
+}
+.playback-bar scale.volume-scale.muted highlight {
+  background-color: alpha(#ffffff, 0.30);
+}
 .playback-bar .play-toggle image {
   color: #ffffff;
   -gtk-icon-shadow: none;
@@ -102,7 +127,8 @@ PlaybackBar::PlaybackBar(Action on_play_pause, SeekAction on_seek)
     : Gtk::Box(Gtk::ORIENTATION_VERTICAL, 0),
       on_play_pause_(std::move(on_play_pause)),
       on_seek_(std::move(on_seek)),
-      seek_scale_(Gtk::ORIENTATION_HORIZONTAL) {
+      seek_scale_(Gtk::ORIENTATION_HORIZONTAL),
+      volume_scale_(Gtk::ORIENTATION_HORIZONTAL) {
   get_style_context()->add_class("playback-bar");
   apply_styles();
   UiDebug::tag(*this, "page.player.controls");
@@ -170,8 +196,43 @@ PlaybackBar::PlaybackBar(Action on_play_pause, SeekAction on_seek)
   center->set_halign(Gtk::ALIGN_CENTER);
   center->pack_start(play_pause_btn_, Gtk::PACK_SHRINK);
 
+  mute_btn_.get_style_context()->add_class("volume-toggle");
+  mute_btn_.set_relief(Gtk::RELIEF_NONE);
+  mute_btn_.set_can_focus(false);
+  mute_btn_.set_valign(Gtk::ALIGN_CENTER);
+  mute_btn_.set_always_show_image(true);
+  mute_btn_.signal_clicked().connect([this] {
+    const bool next = !muted_;
+    JF_LOG_INFO("player", "mute_clicked", "muted", next);
+    if (on_mute_) {
+      on_mute_(next);
+    }
+  });
+  UiDebug::tag(mute_btn_, "page.player.controls.mute");
+
+  volume_scale_.set_range(0.0, 100.0);
+  volume_scale_.set_increments(5.0, 10.0);
+  volume_scale_.set_round_digits(0);
+  volume_scale_.set_draw_value(false);
+  volume_scale_.set_can_focus(false);
+  volume_scale_.set_valign(Gtk::ALIGN_CENTER);
+  volume_scale_.set_size_request(110, -1);
+  volume_scale_.get_style_context()->add_class("volume-scale");
+  volume_conn_ = volume_scale_.signal_value_changed().connect([this] {
+    apply_volume_icon();
+    if (on_volume_) {
+      on_volume_(volume());
+    }
+  });
+  UiDebug::tag(volume_scale_, "page.player.controls.volume");
+  set_volume(80, false);
+
   auto* right = Gtk::manage(new Gtk::Box(Gtk::ORIENTATION_HORIZONTAL, 0));
   right->set_hexpand(true);
+  // Bottom-right corner: [duration] [speaker] [slider]
+  duration_label_.set_margin_end(14);
+  right->pack_end(volume_scale_, Gtk::PACK_SHRINK);
+  right->pack_end(mute_btn_, Gtk::PACK_SHRINK);
   right->pack_end(duration_label_, Gtk::PACK_SHRINK);
 
   row->pack_start(*left, Gtk::PACK_EXPAND_WIDGET);
@@ -222,6 +283,43 @@ void PlaybackBar::set_time(double pos, double duration) {
     seek_scale_.set_value(0.0);
   }
   seek_conn_.unblock();
+}
+
+void PlaybackBar::set_volume_handler(VolumeAction handler) {
+  on_volume_ = std::move(handler);
+}
+
+void PlaybackBar::set_mute_handler(MuteAction handler) {
+  on_mute_ = std::move(handler);
+}
+
+int PlaybackBar::volume() const {
+  return static_cast<int>(std::lround(volume_scale_.get_value()));
+}
+
+void PlaybackBar::set_volume(int volume, bool muted) {
+  muted_ = muted;
+  volume_conn_.block();
+  volume_scale_.set_value(std::clamp(volume, 0, 100));
+  volume_conn_.unblock();
+  apply_volume_icon();
+}
+
+void PlaybackBar::apply_volume_icon() {
+  const int v = volume();
+  const char* icon = (muted_ || v == 0) ? "audio-volume-muted-symbolic"
+                     : v < 34           ? "audio-volume-low-symbolic"
+                     : v < 67           ? "audio-volume-medium-symbolic"
+                                        : "audio-volume-high-symbolic";
+  mute_btn_.set_image_from_icon_name(icon, Gtk::ICON_SIZE_BUTTON);
+  mute_btn_.set_tooltip_text(muted_ ? "Unmute (m)" : "Mute (m)");
+  volume_scale_.set_tooltip_text("Volume " + std::to_string(v) + "%  (+ / -)");
+  auto ctx = volume_scale_.get_style_context();
+  if (muted_) {
+    ctx->add_class("muted");
+  } else {
+    ctx->remove_class("muted");
+  }
 }
 
 void PlaybackBar::reset() {

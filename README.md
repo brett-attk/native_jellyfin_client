@@ -26,10 +26,10 @@ Copy each block into a terminal from the repository root.
 sudo apt update
 sudo apt install cmake g++ pkg-config libgtkmm-3.0-dev libmpv-dev \
   libcurl4-openssl-dev nlohmann-json3-dev libglib2.0-dev libx11-dev \
-  xvfb
+  libspdlog-dev libpulse-dev xvfb
 ```
 
-**Other distros:** install equivalents of CMake (≥ 3.16), a C++20 compiler, gtkmm-3.0, libmpv, libcurl, nlohmann_json, GLib, and X11.
+**Other distros:** install equivalents of CMake (≥ 3.16), a C++20 compiler, gtkmm-3.0, libmpv, libcurl, nlohmann_json, GLib, X11, and spdlog (fetched automatically if not installed). libpulse is optional: with it, the player volume controls the system output.
 
 **Also need:** Linux with X11 (or Wayland — see step 3), and a reachable Jellyfin server.
 
@@ -98,7 +98,7 @@ Live integration tests need a local `.env` (gitignored). See [Tests](#tests).
 - **Lazy card grid** — viewport virtualization, primary-image memory/disk cache, “Image not found” placeholders
 - **Detail** — poster, overview, Play; seasons/episodes/collections use the same card grid as libraries
 - **Back stack** — Series → Season → Episode navigation with Back restoring prior frames
-- **Playback** — embedded libmpv; seek bar, volume, mute, OSC toggle, fullscreen, cursor autohide
+- **Playback** — embedded libmpv; seek bar, volume slider + mute (bottom right, drives the system output volume), optional mpv OSC (off by default), fullscreen, cursor autohide
 - **Tracks** — audio and Jellyfin soft-subtitle streams from the Playback menu
 - **Quality** — Auto (Direct Play) or capped bitrates (may force server transcode)
 - **Progress** — Playing / Progress / Stopped session reports to Jellyfin
@@ -122,11 +122,11 @@ Live integration tests need a local `.env` (gitignored). See [Tests](#tests).
 
 | Area | Behavior |
 |------|----------|
-| **Nav** | Home + one button per library view; search box filters the server |
+| **Nav** | Home + one button per library view; search box filters the server; **Now Playing** (only while a title is loaded, hidden on the player page) |
 | **Library** | Portrait cards; click opens detail (or a folder as another library page) |
 | **Detail** | Back, poster, Play (movies/episodes), child card grid for seasons/episodes |
-| **Player** | Video + playback bar; leaving the page stops playback |
-| **Menus** | Server, Playback (volume/mute/OSC/fullscreen/audio/subs/quality), Developer, Help |
+| **Player** | Video + playback bar; leaving the page pauses playback, and **Now Playing** in the nav bar returns to it. When the title ends (or you disconnect) the player is reset and the button disappears. Volume slider + mute in the bottom-right corner control the system output volume (same level as the desktop volume control; falls back to the player's own volume without PulseAudio/PipeWire) |
+| **Menus** | Server, Playback (volume/mute/fullscreen/audio/subs/quality), Settings (OSC), Developer, Help |
 
 ### Keyboard (player-focused)
 
@@ -144,7 +144,8 @@ Live integration tests need a local `.env` (gitignored). See [Tests](#tests).
 | Menu | Items |
 |------|--------|
 | **Server** | Connect / Change server…, Disconnect |
-| **Playback** | Volume, Mute, OSC, Fullscreen, Audio, Subtitles, Quality |
+| **Playback** | Volume, Mute, Fullscreen, Audio, Subtitles, Quality |
+| **Settings** | Player on-screen controls (OSC) — off by default, remembered across runs |
 | **Developer** | Debug Mode (DEBUG logs + UI id overlays) |
 | **Help** | Open log file…, About |
 
@@ -227,7 +228,7 @@ Override bases with `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` as
 
 ## Logging
 
-Structured lines append to the app log. Open them from the UI via **Help → Open log file…**.
+Structured lines are appended to the app log by [spdlog](https://github.com/gabime/spdlog). The file rotates at about 1 MB and keeps 3 backups (`app.1.log` … `app.3.log`). Open the log from the UI via **Help → Open log file…**.
 
 Example:
 
@@ -235,13 +236,44 @@ Example:
 2026-11-20 10:44:30.276 INFO nav open_item id=… name="Season 1" type=Season @main_presenter.cpp:547
 ```
 
-Format: `TIMESTAMP LEVEL component event key=value … @file:line`
+Format: `TIMESTAMP LEVEL component event key=value … @file:line`. Values with spaces are double-quoted.
 
 | Knob | Effect |
 |------|--------|
 | `JF_LOG_LEVEL=debug` | Include `DEBUG` events |
 | **Developer → Debug Mode** | Enables `DEBUG` and paints widget id badges |
 | `WARNING` / `ERROR` | Also written to stderr |
+
+### Reading the log (people and AI agents)
+
+The log is meant to answer the question "what did the user do before this went wrong?"
+
+- **Runs:** each process starts with `app logging_init` and `app start`, which carry a `run_id`, the pid, the version, the GTK, mpv and curl versions, and the display session. A normal exit ends with `app exit` and `app shutdown_clean`.
+- **Levels:** `INFO` lines record each user action (clicks, menu items, navigation, playback controls) and state change (login, play start or end). `WARNING` lines record failures the app recovered from and anything shown as a status message. `ERROR` lines record failed operations, error dialogs and crashes.
+- **Context before errors:** when DEBUG output is off, the last 64 `DEBUG` lines (HTTP requests, layout events) are kept in memory. They are written with a `CTX ` prefix just before the next `ERROR` line.
+- **Crashes:** a fatal signal writes `ERROR app crash signal=SIGSEGV …`, then `  frame #N …` backtrace lines, then `app crash_end`. An uncaught exception writes `ERROR app terminate err=…` first. If a run ends without a clean shutdown, the next start logs `WARNING app previous_run_unclean prev_run_id=…`. To turn a frame address into a source line, run `addr2line -f -C -e build/jellyfin-cpp <+offset>`.
+
+| Component | What it covers |
+|-----------|----------------|
+| `app` | start, exit, crashes, uncaught exceptions, async task failures |
+| `auth` | connect dialog, login, session restore and save, disconnect |
+| `nav` | pages, home, libraries, search, detail stack, `load_failed op=…` |
+| `library` / `detail` | card and button activations, item shown |
+| `player` | play confirm, start (`method`, `quality`), seek, pause, stop (`pos_s`), end (`reason`), tracks, volume |
+| `audio` | system output sink and volume (`system_sink`, `system_volume_active`, `system_volume_unavailable`) |
+| `mpv` | mpv's own warnings and errors |
+| `http` | `request` (DEBUG, with `duration_ms`), `request_failed`, `status_error`, `json_parse_failed`, session reports |
+| `image` | artwork fetch and decode failures |
+| `settings` / `discovery` / `ui` / `glib` | persistence, LAN scan, theme, dialogs, GTK/GLib warnings |
+
+### Credentials are never logged
+
+Credentials are removed centrally in `log_write` (`src/infra/logging.cpp`), so a careless call site still cannot leak them:
+
+- A field whose key looks like a credential (`password`, `pw`, `token`, `api_key`, `authorization`, `secret`, …) is written as `[REDACTED]`.
+- Every value and event is scrubbed: `api_key=`/`ApiKey=` query parameters, the MediaBrowser `Token="…"` header part, `X-Emby-Token`, `Bearer` tokens, JSON `"Pw"`/`"Password"`/`"AccessToken"`, and `user:pass@` in URLs.
+
+Call sites should still log IDs and names rather than stream or image URLs. `tests/test_logging.cpp` checks that none of these forms reach the file.
 
 ---
 

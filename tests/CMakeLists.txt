@@ -9,7 +9,7 @@ FetchContent_MakeAvailable(Catch2)
 include(CTest)
 include(Catch)
 
-add_executable(jellyfin_unit_tests test_core.cpp test_logging.cpp)
+add_executable(jellyfin_unit_tests test_core.cpp test_logging.cpp test_crash_log.cpp)
 target_link_libraries(jellyfin_unit_tests PRIVATE jellyfin_core Catch2::Catch2WithMain)
 target_include_directories(jellyfin_unit_tests PRIVATE
   ${CMAKE_SOURCE_DIR}/src

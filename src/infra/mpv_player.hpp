@@ -43,7 +43,7 @@ class MpvPlayer {
   using EndHandler = std::function<void()>;
   using TracksHandler = std::function<void(std::vector<MediaTrack>)>;
 
-  explicit MpvPlayer(bool osc_enabled = true);
+  explicit MpvPlayer(bool osc_enabled = false);
   ~MpvPlayer();
 
   MpvPlayer(const MpvPlayer&) = delete;
@@ -122,7 +122,7 @@ class MpvPlayer {
   std::atomic<int> volume_{80};
   std::atomic<bool> muted_{false};
   std::atomic<bool> fullscreen_{false};
-  std::atomic<bool> osc_enabled_{true};
+  std::atomic<bool> osc_enabled_{false};
   std::atomic<bool> paused_{false};
   std::atomic<double> time_pos_{0.0};
   std::atomic<double> duration_{0.0};

@@ -18,11 +18,22 @@ namespace jf {
 
 MainPresenter::MainPresenter(MainWindow& window)
     : window_(window),
-      player_(true),
+      player_(false),
       settings_(load_settings()),
       alive_(std::make_shared<std::atomic<bool>>(true)) {
   player_.set_osc_enabled(settings_.osc_enabled);
   player_.set_volume(settings_.volume);
+  sync_volume_ui();
+  {
+    auto alive = alive_;
+    system_volume_.start([this, alive](int percent, bool muted) {
+      // libpulse thread -> GTK loop.
+      Glib::signal_idle().connect_once([this, alive, percent, muted] {
+        if (!alive->load()) return;
+        on_system_volume(percent, muted);
+      });
+    });
+  }
 
   window_.set_osc_active(settings_.osc_enabled);
   window_.set_quality(settings_.max_bitrate_bps);
@@ -112,11 +123,13 @@ MainPresenter::MainPresenter(MainWindow& window)
   });
   player_.set_end_handler([this] {
     const std::uint64_t gen = playback_gen_.load();
+    JF_LOG_INFO("player", "play_end_eof");
     Glib::signal_idle().connect_once([this, gen] {
       if (!alive_->load() || gen != playback_gen_.load()) {
         return;
       }
       stop_playback();
+      window_.leave_player();
     });
   });
 
@@ -135,6 +148,8 @@ MainPresenter::MainPresenter(MainWindow& window)
 MainPresenter::~MainPresenter() {
   progress_conn_.disconnect();
   resize_debounce_conn_.disconnect();
+  volume_save_conn_.disconnect();  // volume is saved below with settings
+  system_volume_.stop();
   // Flush Stopped synchronously on exit so resume position is not lost if the
   // process is torn down before a detached HTTP thread finishes.
   if (playback_.active) {
@@ -167,7 +182,9 @@ MainPresenter::~MainPresenter() {
                   static_cast<long long>(outstanding_async_.load()));
     }
   }
-  settings_.volume = player_.volume();
+  if (!use_system_volume_) {
+    settings_.volume = player_.volume();  // in system mode mpv is pinned at 100
+  }
   settings_.osc_enabled = player_.osc_enabled();
   try {
     save_settings(settings_);
@@ -229,11 +246,20 @@ bool MainPresenter::on_key_press(GdkEventKey* event) {
   if (dynamic_cast<Gtk::Entry*>(focus) || dynamic_cast<Gtk::TextView*>(focus)) {
     return false;
   }
+  // Transport keys act only while the player is visible, so a paused title
+  // kept for Now Playing cannot be resumed or seeked off-screen.
+  const bool on_player = window_.current_page() == "player";
   switch (event->keyval) {
     case GDK_KEY_space:
+      if (!on_player) {
+        return false;
+      }
       toggle_pause();
       return true;
     case GDK_KEY_Left:
+      if (!on_player) {
+        return false;
+      }
       if (playback_.active) {
         const double target = std::max(0.0, player_.time_pos() - 10.0);
         player_.seek(target, true);
@@ -242,6 +268,9 @@ bool MainPresenter::on_key_press(GdkEventKey* event) {
       }
       return true;
     case GDK_KEY_Right:
+      if (!on_player) {
+        return false;
+      }
       if (playback_.active) {
         const double dur = player_.duration();
         double target = player_.time_pos() + 10.0;
@@ -255,6 +284,9 @@ bool MainPresenter::on_key_press(GdkEventKey* event) {
       return true;
     case GDK_KEY_f:
     case GDK_KEY_F:
+      if (!on_player) {
+        return false;
+      }
       fullscreen_clicked();
       return true;
     case GDK_KEY_Escape:
@@ -266,7 +298,7 @@ bool MainPresenter::on_key_press(GdkEventKey* event) {
       break;
     case GDK_KEY_m:
     case GDK_KEY_M:
-      mute_toggled(!player_.muted());
+      mute_toggled(!current_muted());
       return true;
     case GDK_KEY_plus:
     case GDK_KEY_equal:
@@ -408,6 +440,8 @@ void MainPresenter::load_views() {
         [this, alive, views = std::move(views), err]() mutable {
           if (!alive->load()) return;
           if (err) {
+            JF_LOG_ERROR("nav", "load_failed", "op", "views", "err",
+                         err->message, "http", err->http_status);
             window_.show_error(err->message);
             return;
           }
@@ -442,6 +476,11 @@ void MainPresenter::show_home() {
                                       latest = std::move(latest), err1,
                                       err2]() mutable {
       if (!alive->load()) return;
+      if (err1 || err2) {
+        JF_LOG_WARN("nav", "load_failed", "op", "home", "resume_err",
+                    err1 ? err1->message : "", "latest_err",
+                    err2 ? err2->message : "");
+      }
       if (err1 && err2) {
         window_.library().set_status(err1->message);
         return;
@@ -505,6 +544,8 @@ void MainPresenter::show_library_view(const api::MediaItem& view) {
         [this, alive, heading, items = std::move(items), err]() mutable {
           if (!alive->load()) return;
           if (err) {
+            JF_LOG_WARN("nav", "load_failed", "op", "library", "name", heading,
+                        "err", err->message, "http", err->http_status);
             window_.library().set_status(err->message);
             return;
           }
@@ -534,9 +575,13 @@ void MainPresenter::search(const std::string& query) {
         [this, alive, items = std::move(items), err]() mutable {
           if (!alive->load()) return;
           if (err) {
+            JF_LOG_WARN("nav", "load_failed", "op", "search", "err",
+                        err->message, "http", err->http_status);
             window_.library().set_status(err->message);
             return;
           }
+          JF_LOG_INFO("nav", "search_results", "count",
+                      static_cast<long long>(items->size()));
           window_.library().set_items(*items, [this](const api::MediaItem& item) {
             return item.has_primary_image ? client_.image_url(item.id, constants::kLibraryImageRequestWidth)
                                           : std::string{};
@@ -617,6 +662,8 @@ void MainPresenter::open_item(const api::MediaItem& item_ref, bool push_current)
           [this, alive, seasons = std::move(seasons), err, image_url]() mutable {
             if (!alive->load()) return;
             if (err) {
+              JF_LOG_ERROR("nav", "load_failed", "op", "seasons", "err",
+                           err->message, "http", err->http_status);
               window_.show_error(err->message);
               return;
             }
@@ -637,6 +684,8 @@ void MainPresenter::open_item(const api::MediaItem& item_ref, bool push_current)
           [this, alive, eps = std::move(eps), err, image_url]() mutable {
             if (!alive->load()) return;
             if (err) {
+              JF_LOG_ERROR("nav", "load_failed", "op", "episodes", "err",
+                           err->message, "http", err->http_status);
               window_.show_error(err->message);
               return;
             }
@@ -654,6 +703,8 @@ void MainPresenter::open_item(const api::MediaItem& item_ref, bool push_current)
            image_url]() mutable {
             if (!alive->load()) return;
             if (err) {
+              JF_LOG_ERROR("nav", "load_failed", "op", "collection", "item_id",
+                           box.id, "err", err->message, "http", err->http_status);
               window_.show_error(err->message);
               return;
             }
@@ -670,6 +721,8 @@ void MainPresenter::open_item(const api::MediaItem& item_ref, bool push_current)
                                       err]() mutable {
       if (!alive->load()) return;
       if (err) {
+        JF_LOG_ERROR("nav", "load_failed", "op", "folder", "item_id", parent.id,
+                     "err", err->message, "http", err->http_status);
         window_.show_error(err->message);
         return;
       }
@@ -719,6 +772,7 @@ void MainPresenter::play_item(const api::MediaItem& item, bool resume) {
   // never show mixed state from the previous movie.
   const std::uint64_t gen = ++playback_gen_;
   reset_player_session();
+  play_pending_ = true;
 
   const int64_t start_ticks =
       resume ? item.user_data.playback_position_ticks : 0;
@@ -738,7 +792,11 @@ void MainPresenter::play_item(const api::MediaItem& item, bool resume) {
           if (!alive->load() || gen != playback_gen_.load()) {
             return;
           }
+          play_pending_ = false;
           if (err || !info || info->media_sources.empty()) {
+            JF_LOG_ERROR("player", "playback_info_failed", "item_id", item.id,
+                         "err", err ? err->message : "no media sources",
+                         "http", err ? err->http_status : 0L);
             window_.show_error(err ? err->message
                                    : "No playable media source");
             window_.show_page("detail");
@@ -746,6 +804,7 @@ void MainPresenter::play_item(const api::MediaItem& item, bool resume) {
           }
           std::string url = client_.resolve_stream_url(item.id, *info);
           if (url.empty()) {
+            JF_LOG_ERROR("player", "stream_url_unresolved", "item_id", item.id);
             window_.show_error("Could not resolve a playable stream URL");
             window_.show_page("detail");
             return;
@@ -754,9 +813,17 @@ void MainPresenter::play_item(const api::MediaItem& item, bool resume) {
             return;
           }
           const double start_sec = api::ticks_to_seconds(start_ticks);
+          const auto& src = info->media_sources.front();
+          // Same precedence as Client::resolve_stream_url.
+          const char* method = !src.direct_stream_url.empty() ? "direct_stream"
+                               : !src.transcoding_url.empty() ? "transcode"
+                                                              : "static";
+          // Never log `url`: it carries api_key.
           JF_LOG_INFO("player", "play_start", "item_id", item.id, "name",
-                      item.name, "quality", quality_label(quality), "start_s",
-                      start_sec, "resume", start_sec > 0.5);
+                      item.name, "type", item.type, "quality",
+                      quality_label(quality), "method", method, "container",
+                      src.container, "start_s", start_sec, "resume",
+                      start_sec > 0.5);
           playback_.item = item;
           if (start_ticks > 0) {
             playback_.item.user_data.playback_position_ticks = start_ticks;
@@ -768,6 +835,7 @@ void MainPresenter::play_item(const api::MediaItem& item, bool resume) {
           playback_.last_reported_ticks = -1;
           playback_.last_reported_paused = false;
           playback_.active = true;
+          window_.set_now_playing(item.name);
 
           // Stream URL carries api_key. Do not set MediaBrowser Authorization
           // on mpv — commas in that header break http-header-fields parsing
@@ -930,6 +998,8 @@ void MainPresenter::reset_player_session() {
     session_report_stopped(capture_position_ticks());
   }
   playback_ = PlaybackState{};
+  play_pending_ = false;
+  window_.set_now_playing("");
   pending_time_pos_.store(0.0);
   pending_time_dur_.store(0.0);
   time_ui_pending_.store(false);
@@ -940,13 +1010,52 @@ void MainPresenter::reset_player_session() {
 }
 
 void MainPresenter::stop_playback() {
-  JF_LOG_INFO("player", "stop_playback", "item_id", playback_.item.id);
+  JF_LOG_INFO("player", "stop_playback", "item_id", playback_.item.id,
+              "pos_s", player_.time_pos());
   ++playback_gen_;
   reset_player_session();
   if (ui_fullscreen_) {
     apply_fullscreen_ui(false);
     player_.set_fullscreen(false);
   }
+}
+
+void MainPresenter::show_now_playing() {
+  if (!playback_.active) {
+    window_.set_now_playing("");  // stale button; nothing to return to
+    return;
+  }
+  JF_LOG_INFO("nav", "now_playing", "item_id", playback_.item.id, "name",
+              playback_.item.name, "pos_s", player_.time_pos(), "paused",
+              player_.paused());
+  window_.show_page("player");
+  // The video window was unmapped while hidden; have mpv redraw/refit it.
+  player_.notify_resize();
+}
+
+void MainPresenter::on_player_left() {
+  if (ui_fullscreen_) {
+    apply_fullscreen_ui(false);
+    player_.set_fullscreen(false);
+  }
+  if (playback_.active) {
+    JF_LOG_INFO("player", "paused_on_leave", "item_id", playback_.item.id,
+                "pos_s", player_.time_pos(), "was_paused", player_.paused());
+    if (!player_.paused()) {
+      player_.pause(true);
+    }
+    return;
+  }
+  if (play_pending_) {
+    // Left before the stream resolved: cancel instead of starting playback
+    // on a page the user can no longer see.
+    JF_LOG_INFO("player", "play_cancelled_on_leave");
+    stop_playback();
+    return;
+  }
+  // Nothing loaded: make sure no stale title, time or tracks remain.
+  ++playback_gen_;
+  reset_player_session();
 }
 
 void MainPresenter::seek_fraction(double fraction) {
@@ -965,26 +1074,109 @@ void MainPresenter::seek_fraction(double fraction) {
   session_report_progress(/*force=*/true, api::seconds_to_ticks(target));
 }
 
+int MainPresenter::current_volume() const {
+  return use_system_volume_ ? system_percent_ : player_.volume();
+}
+
+bool MainPresenter::current_muted() const {
+  return use_system_volume_ ? system_muted_ : player_.muted();
+}
+
+void MainPresenter::apply_volume(int volume) {
+  volume = std::clamp(volume, 0, 100);
+  last_local_volume_change_ = std::chrono::steady_clock::now();
+  if (use_system_volume_) {
+    system_percent_ = volume;
+    system_volume_.set_volume(volume);
+    if (system_muted_ && volume > 0) {
+      system_muted_ = false;  // raising the volume unmutes
+      system_volume_.set_muted(false);
+    }
+  } else {
+    player_.set_volume(volume);
+    if (player_.muted() && volume > 0) {
+      player_.set_mute(false);
+    }
+  }
+  sync_volume_ui();
+}
+
 void MainPresenter::volume_up() {
-  const int v = player_.volume_up();
-  settings_.volume = v;
-  save_settings(settings_);
-  window_.set_muted(player_.muted());
+  apply_volume(current_volume() + 5);
+  JF_LOG_INFO("player", "volume_up", "volume", current_volume(), "system",
+              use_system_volume_);
+  if (!use_system_volume_) {
+    settings_.volume = player_.volume();
+    save_settings(settings_);
+  }
 }
 
 void MainPresenter::volume_down() {
-  const int v = player_.volume_down();
-  settings_.volume = v;
-  save_settings(settings_);
-  window_.set_muted(player_.muted());
+  apply_volume(current_volume() - 5);
+  JF_LOG_INFO("player", "volume_down", "volume", current_volume(), "system",
+              use_system_volume_);
+  if (!use_system_volume_) {
+    settings_.volume = player_.volume();
+    save_settings(settings_);
+  }
+}
+
+void MainPresenter::volume_changed(int volume) {
+  apply_volume(volume);
+  // The slider fires continuously while dragging: log (+ save) once it settles.
+  volume_save_conn_.disconnect();
+  volume_save_conn_ = Glib::signal_timeout().connect(
+      [this] {
+        JF_LOG_INFO("player", "volume_set", "volume", current_volume(),
+                    "muted", current_muted(), "system", use_system_volume_);
+        if (!use_system_volume_) {
+          settings_.volume = player_.volume();
+          save_settings(settings_);
+        }
+        return false;
+      },
+      400);
 }
 
 void MainPresenter::mute_toggled(bool muted) {
-  player_.set_mute(muted);
-  window_.set_muted(muted);
+  JF_LOG_INFO("player", "mute_toggle", "muted", muted, "system",
+              use_system_volume_);
+  last_local_volume_change_ = std::chrono::steady_clock::now();
+  if (use_system_volume_) {
+    system_muted_ = muted;
+    system_volume_.set_muted(muted);
+  } else {
+    player_.set_mute(muted);
+  }
+  sync_volume_ui();
+}
+
+void MainPresenter::on_system_volume(int percent, bool muted) {
+  if (!use_system_volume_) {
+    // First report: hand volume to the system mixer; mpv passes through.
+    use_system_volume_ = true;
+    player_.set_volume(100);
+    player_.set_mute(false);
+    JF_LOG_INFO("audio", "system_volume_active", "volume", percent, "muted",
+                muted);
+  } else if (std::chrono::steady_clock::now() - last_local_volume_change_ <
+             std::chrono::milliseconds(300)) {
+    // Echo of our own change (possibly an older step while dragging):
+    // ignore so the slider does not jump back under the pointer.
+    return;
+  }
+  system_percent_ = std::clamp(percent, 0, 100);
+  system_muted_ = muted;
+  sync_volume_ui();
+}
+
+void MainPresenter::sync_volume_ui() {
+  window_.controls().set_volume(current_volume(), current_muted());
+  window_.set_muted(current_muted());
 }
 
 void MainPresenter::osc_toggled(bool enabled) {
+  JF_LOG_INFO("player", "osc_toggle", "enabled", enabled);
   player_.set_osc_enabled(enabled);
   settings_.osc_enabled = enabled;
   save_settings(settings_);

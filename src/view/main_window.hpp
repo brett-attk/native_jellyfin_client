@@ -36,8 +36,22 @@ class MainWindow : public Gtk::ApplicationWindow {
   Gtk::Stack& content_stack() { return content_stack_; }
   Gtk::SearchEntry& search_entry() { return search_entry_; }
 
-  /** Switch visible stack page: "library", "detail", or "player". */
+  /**
+   * Switch visible stack page: "library", "detail", or "player".
+   * Leaving "player" tells the presenter (which pauses playback); entering it
+   * remembers the page to return to.
+   */
   void show_page(const std::string& name);
+  /** Visible stack page name. */
+  std::string current_page() const;
+  /** Return from the player to the page it was entered from. */
+  void leave_player();
+  /**
+   * Nav "Now Playing" button: shown with @p title while a title is loaded in
+   * the player, except on the player page itself; an empty title hides it.
+   */
+  void set_now_playing(const std::string& title);
+  bool now_playing_visible() const { return now_playing_btn_.get_visible(); }
   /** Show/hide menu + nav chrome (hidden during fullscreen watch). */
   void set_chrome_visible(bool visible);
   void set_nav_sensitive(bool sensitive);
@@ -96,7 +110,10 @@ class MainWindow : public Gtk::ApplicationWindow {
   Gtk::Box library_nav_box_{Gtk::ORIENTATION_HORIZONTAL, 6};
   std::vector<Gtk::Button*> library_nav_buttons_;
   Gtk::SearchEntry search_entry_;
+  Gtk::Button now_playing_btn_;
   Gtk::Button fullscreen_btn_;
+  std::string page_before_player_ = "library";
+  std::string now_playing_title_;  // empty = nothing loaded
 
   Gtk::Stack content_stack_;
   LibraryView library_;

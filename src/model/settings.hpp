@@ -9,8 +9,8 @@
 namespace jf {
 
 struct AppSettings {
-  /** mpv on-screen controller visibility. */
-  bool osc_enabled = true;
+  /** mpv on-screen controller visibility (off by default; Settings menu). */
+  bool osc_enabled = false;
   /** Player volume 0–100. */
   int volume = 80;
   /** 0 = Auto / Direct Play preferred; otherwise max stream bitrate in bps. */

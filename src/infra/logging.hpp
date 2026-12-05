@@ -1,9 +1,25 @@
 /**
  * @file logging.hpp
- * @brief Structured file logging with JF_LOG_* macros.
+ * @brief Structured file logging with JF_LOG_* macros (spdlog backend).
  *
- * Lines append to Paths::log_file() (or a path passed to setup_logging).
- * WARNING/ERROR also mirror to stderr. Set JF_LOG_LEVEL=debug for DEBUG lines.
+ * Lines append to Paths::log_file() (or a path passed to setup_logging),
+ * rotating at ~1 MB with 3 backups. WARNING/ERROR also mirror to stderr.
+ * Set JF_LOG_LEVEL=debug for DEBUG lines.
+ *
+ * Level conventions (the log must let a reader reconstruct the user journey
+ * that led to an error or crash):
+ *   INFO    - every user intent (click, menu action, navigation, playback
+ *             control) and every state transition (login, play start/end).
+ *   WARNING - recoverable failures and anything shown to the user as status.
+ *   ERROR   - failed operations, error dialogs, crashes. Each ERROR is
+ *             preceded by up to 64 recent DEBUG lines ("CTX" prefix) even
+ *             when DEBUG output is off.
+ * Log IDs and names, never URLs with credentials. Durations use *_ms.
+ *
+ * Credentials never reach the log: every field whose key looks sensitive
+ * (password, token, api_key, ...) is replaced by [REDACTED], and every value
+ * and event is scrubbed by redact() (api_key= params, MediaBrowser Token="",
+ * JSON "Pw"/"AccessToken", URL user:pass@).
  */
 #pragma once
 
@@ -32,6 +48,18 @@ LogLevel log_level();
 
 /** Test-only: clear configured state so setup_logging can re-init. */
 void reset_logging_for_test();
+
+/** Random per-process id, also written in the logging_init line. */
+const std::string& run_id();
+
+/** Flush buffered output (called on fatal paths). */
+void flush_log();
+
+/** True if a field key names a credential (password, token, api_key, ...). */
+bool is_sensitive_key(std::string_view key);
+
+/** Remove credentials embedded in free text (URLs, headers, JSON). */
+std::string redact(std::string_view text);
 
 /**
  * Structured log write.

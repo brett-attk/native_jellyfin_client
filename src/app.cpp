@@ -17,6 +17,22 @@ JellyfinApplication::JellyfinApplication()
 void JellyfinApplication::on_startup() {
   Gtk::Application::on_startup();
   JF_LOG_INFO("app", "startup");
+  // Exceptions escaping a GTK signal handler: log, then rethrow so glibmm's
+  // default handling (abort) is unchanged and the crash handler fires.
+  Glib::add_exception_handler([] {
+    try {
+      throw;
+    } catch (const Glib::Error& exc) {
+      JF_LOG_ERROR("app", "gtk_callback_exception", "err", exc.what().raw());
+      throw;
+    } catch (const std::exception& exc) {
+      JF_LOG_ERROR("app", "gtk_callback_exception", "err", exc.what());
+      throw;
+    } catch (...) {
+      JF_LOG_ERROR("app", "gtk_callback_exception", "err", "unknown");
+      throw;
+    }
+  });
   init_color_scheme();
   apply_app_icon();
 }

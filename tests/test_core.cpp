@@ -225,6 +225,19 @@ TEST_CASE("set_base_url adds http scheme when missing", "[unit][client]") {
   REQUIRE(client.base_url() == "http://192.168.1.26:8096");
 }
 
+TEST_CASE("OSC is off by default", "[unit][settings]") {
+  const auto tmp = fs::temp_directory_path() /
+                   ("jf-settings-default-" + std::to_string(getpid()));
+  fs::create_directories(tmp);
+  setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
+
+  REQUIRE_FALSE(jf::AppSettings{}.osc_enabled);
+  REQUIRE_FALSE(jf::load_settings().osc_enabled);  // no settings.json yet
+
+  fs::remove_all(tmp);
+  unsetenv("XDG_CONFIG_HOME");
+}
+
 TEST_CASE("settings persist under XDG_CONFIG_HOME", "[unit][settings]") {
   const auto tmp = fs::temp_directory_path() /
                    ("jf-settings-test-" + std::to_string(getpid()));

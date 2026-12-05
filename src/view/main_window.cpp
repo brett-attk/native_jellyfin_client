@@ -117,6 +117,12 @@ void MainWindow::build_ui() {
 
   build_menu_bar();
   outer->pack_start(menu_bar_, Gtk::PACK_SHRINK);
+  signal_delete_event().connect(
+      [](GdkEventAny*) {
+        JF_LOG_INFO("ui", "window_close");
+        return false;  // let GTK close the window
+      },
+      false);
 
   nav_box_.set_border_width(6);
   home_btn_.signal_clicked().connect([this] {
@@ -128,6 +134,19 @@ void MainWindow::build_ui() {
   search_entry_.signal_activate().connect([this] {
     if (presenter_) {
       presenter_->search(search_entry_.get_text());
+    }
+  });
+  // Hidden until a title is loaded; returns to the (paused) player.
+  now_playing_btn_.set_label("Now Playing");
+  now_playing_btn_.set_image_from_icon_name("media-playback-start-symbolic",
+                                            Gtk::ICON_SIZE_BUTTON);
+  now_playing_btn_.set_always_show_image(true);
+  now_playing_btn_.set_can_focus(false);
+  now_playing_btn_.set_no_show_all(true);
+  now_playing_btn_.set_visible(false);
+  now_playing_btn_.signal_clicked().connect([this] {
+    if (presenter_) {
+      presenter_->show_now_playing();
     }
   });
   fullscreen_btn_.set_relief(Gtk::RELIEF_NONE);
@@ -149,6 +168,7 @@ void MainWindow::build_ui() {
   nav_box_.pack_start(library_nav_box_, Gtk::PACK_SHRINK);
   nav_box_.pack_start(search_entry_, Gtk::PACK_SHRINK);
   nav_box_.pack_end(fullscreen_btn_, Gtk::PACK_SHRINK);
+  nav_box_.pack_end(now_playing_btn_, Gtk::PACK_SHRINK);
   outer->pack_start(nav_box_, Gtk::PACK_SHRINK);
 
   content_stack_.set_transition_type(Gtk::STACK_TRANSITION_TYPE_CROSSFADE);
@@ -173,6 +193,12 @@ void MainWindow::build_ui() {
       [this](double frac) {
         if (presenter_) presenter_->seek_fraction(frac);
       }));
+  controls_->set_volume_handler([this](int volume) {
+    if (presenter_) presenter_->volume_changed(volume);
+  });
+  controls_->set_mute_handler([this](bool muted) {
+    if (presenter_) presenter_->mute_toggled(muted);
+  });
 
   player_box_.set_hexpand(true);
   player_box_.set_vexpand(true);
@@ -232,12 +258,6 @@ void MainWindow::build_menu_bar() {
   });
   playback_menu_->append(*mute_item_);
 
-  osc_item_ = Gtk::manage(new Gtk::CheckMenuItem("On-screen controls (OSC)"));
-  osc_item_->set_active(true);
-  osc_conn_ = osc_item_->signal_toggled().connect([this] {
-    if (presenter_) presenter_->osc_toggled(osc_item_->get_active());
-  });
-  playback_menu_->append(*osc_item_);
 
   auto* fullscreen = Gtk::manage(new Gtk::MenuItem("Fullscreen"));
   fullscreen->signal_activate().connect([this] {
@@ -266,6 +286,22 @@ void MainWindow::build_menu_bar() {
   rebuild_subtitle_menu();
   build_quality_menu();
 
+  auto* settings_menu = Gtk::manage(new Gtk::Menu());
+  auto* settings_root = Gtk::manage(new Gtk::MenuItem("Settings"));
+  settings_root->set_submenu(*settings_menu);
+  menu_bar_.append(*settings_root);
+  UiDebug::tag(*settings_root, "menu.settings");
+
+  // Saved in settings.json; the presenter syncs the check state at startup.
+  osc_item_ = Gtk::manage(
+      new Gtk::CheckMenuItem("Player on-screen controls (OSC)"));
+  osc_item_->set_active(false);
+  osc_conn_ = osc_item_->signal_toggled().connect([this] {
+    if (presenter_) presenter_->osc_toggled(osc_item_->get_active());
+  });
+  settings_menu->append(*osc_item_);
+  UiDebug::tag(*osc_item_, "menu.settings.osc");
+
   auto* developer_menu = Gtk::manage(new Gtk::Menu());
   auto* developer_root = Gtk::manage(new Gtk::MenuItem("Developer"));
   developer_root->set_submenu(*developer_menu);
@@ -289,7 +325,10 @@ void MainWindow::build_menu_bar() {
   help_menu->append(*open_logs);
 
   auto* about = Gtk::manage(new Gtk::MenuItem("About"));
-  about->signal_activate().connect([this] { show_about_dialog(*this); });
+  about->signal_activate().connect([this] {
+    JF_LOG_INFO("ui", "about_opened");
+    show_about_dialog(*this);
+  });
   help_menu->append(*about);
   UiDebug::tag(*help_root, "menu.help");
   UiDebug::tag(*open_logs, "menu.help.open_log");
@@ -487,11 +526,33 @@ void MainWindow::set_osc_active(bool enabled) {
 void MainWindow::show_page(const std::string& name) {
   const Glib::ustring current = content_stack_.get_visible_child_name();
   JF_LOG_INFO("nav", "show_page", "from", current.c_str(), "to", name);
-  if (presenter_ && current == "player" && name != "player") {
-    presenter_->stop_playback();
+  if (name == "player" && current != "player" && !current.empty()) {
+    page_before_player_ = current;
   }
   content_stack_.set_visible_child(name);
   fullscreen_btn_.set_visible(name == "player");
+  now_playing_btn_.set_visible(!now_playing_title_.empty() && name != "player");
+  // After the switch so the presenter sees the new page.
+  if (presenter_ && current == "player" && name != "player") {
+    presenter_->on_player_left();
+  }
+}
+
+std::string MainWindow::current_page() const {
+  return content_stack_.get_visible_child_name();
+}
+
+void MainWindow::leave_player() {
+  if (current_page() == "player") {
+    show_page(page_before_player_.empty() ? "library" : page_before_player_);
+  }
+}
+
+void MainWindow::set_now_playing(const std::string& title) {
+  now_playing_title_ = title;
+  now_playing_btn_.set_tooltip_text(title.empty() ? "" : "Return to " + title);
+  // Hidden on the player page itself; show_page() re-evaluates on each switch.
+  now_playing_btn_.set_visible(!title.empty() && current_page() != "player");
 }
 
 void MainWindow::set_chrome_visible(bool visible) {
@@ -505,6 +566,7 @@ void MainWindow::set_chrome_visible(bool visible) {
 void MainWindow::set_nav_sensitive(bool sensitive) {
   home_btn_.set_sensitive(sensitive);
   search_entry_.set_sensitive(sensitive);
+  now_playing_btn_.set_sensitive(sensitive);
   for (auto* btn : library_nav_buttons_) {
     if (btn) {
       btn->set_sensitive(sensitive);

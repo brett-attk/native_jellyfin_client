@@ -31,6 +31,23 @@ void pump_viewport() {
   pump_events();
 }
 
+/** Depth-first search for a widget tagged with @p id (UiDebug ids). */
+Gtk::Widget* find_tagged(Gtk::Widget& root, const std::string& id) {
+  if (jf::UiDebug::id_of(root) == id) {
+    return &root;
+  }
+  if (auto* container = dynamic_cast<Gtk::Container*>(&root)) {
+    for (auto* child : container->get_children()) {
+      if (child) {
+        if (auto* hit = find_tagged(*child, id)) {
+          return hit;
+        }
+      }
+    }
+  }
+  return nullptr;
+}
+
 std::vector<jf::api::MediaItem> make_items(int count) {
   std::vector<jf::api::MediaItem> items;
   items.reserve(static_cast<size_t>(count));
@@ -305,6 +322,67 @@ TEST_CASE("playback bar reset clears seek position", "[ui][player]") {
   bar.set_time(0.0, 0.0);
   bar.set_playing(true);
   SUCCEED();
+}
+
+TEST_CASE("playback bar volume control syncs and reports changes",
+          "[ui][player]") {
+  jf::PlaybackBar bar([] {}, [](double) {});
+  int reported_volume = -1;
+  int volume_calls = 0;
+  int mute_calls = 0;
+  bool reported_mute = false;
+  bar.set_volume_handler([&](int v) {
+    reported_volume = v;
+    ++volume_calls;
+  });
+  bar.set_mute_handler([&](bool m) {
+    reported_mute = m;
+    ++mute_calls;
+  });
+  Gtk::Window window;
+  window.set_default_size(900, 120);
+  window.add(bar);
+  window.show_all();
+  pump_events();
+
+  // Programmatic sync must not echo back to the presenter.
+  bar.set_volume(35, false);
+  CHECK(bar.volume() == 35);
+  CHECK(volume_calls == 0);
+
+  auto* slider = dynamic_cast<Gtk::Scale*>(
+      find_tagged(bar, "page.player.controls.volume"));
+  auto* mute = dynamic_cast<Gtk::Button*>(
+      find_tagged(bar, "page.player.controls.mute"));
+  auto* duration = find_tagged(bar, "page.player.controls.duration");
+  REQUIRE(slider);
+  REQUIRE(mute);
+  REQUIRE(duration);
+
+  // User drag reports the new level.
+  slider->set_value(70.0);
+  CHECK(volume_calls == 1);
+  CHECK(reported_volume == 70);
+
+  // Speaker button requests the opposite of the shown state.
+  mute->clicked();
+  CHECK(mute_calls == 1);
+  CHECK(reported_mute);
+  bar.set_volume(70, true);
+  CHECK(bar.muted());
+  mute->clicked();
+  CHECK_FALSE(reported_mute);
+
+  // Bottom-right: speaker + slider sit right of the duration, slider last.
+  pump_events();
+  int dx = 0, dy = 0, mx = 0, my = 0, sx = 0, sy = 0;
+  duration->translate_coordinates(bar, 0, 0, dx, dy);
+  mute->translate_coordinates(bar, 0, 0, mx, my);
+  slider->translate_coordinates(bar, 0, 0, sx, sy);
+  CHECK(mx > dx);
+  CHECK(sx > mx);
+  CHECK(sy > bar.get_allocated_height() / 2);  // bottom row, not title/seek
+  CHECK(bar.get_allocated_width() - (sx + slider->get_allocated_width()) <= 40);
 }
 
 TEST_CASE("debug mode tags library cards with stable ids", "[ui][debug]") {

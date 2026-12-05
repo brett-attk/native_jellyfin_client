@@ -134,6 +134,11 @@ void MpvPlayer::attach(int64_t wid) {
       throw std::runtime_error("mpv_initialize failed");
     }
 
+    // mpv's own warnings/errors (e.g. stream open failures) go to our log;
+    // their text often contains stream URLs, which log_write redacts.
+    mpv_request_log_messages(mpv, "warn");
+    JF_LOG_INFO("player", "mpv_initialized", "wid",
+                static_cast<unsigned long long>(wid));
     mpv_observe_property(mpv, 0, "fullscreen", MPV_FORMAT_FLAG);
     mpv_observe_property(mpv, 0, "time-pos", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv, 0, "duration", MPV_FORMAT_DOUBLE);
@@ -154,10 +159,34 @@ void MpvPlayer::dispatch_event(mpv_handle* mpv, mpv_event* event) {
     return;
   }
   if (event->event_id == MPV_EVENT_SHUTDOWN) {
+    JF_LOG_INFO("player", "mpv_shutdown");
     events_stop_ = true;
     return;
   }
+  if (event->event_id == MPV_EVENT_LOG_MESSAGE) {
+    auto* msg = static_cast<mpv_event_log_message*>(event->data);
+    if (msg && msg->text) {
+      std::string text = msg->text;
+      while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
+        text.pop_back();
+      }
+      const char* prefix = msg->prefix ? msg->prefix : "";
+      if (msg->log_level <= MPV_LOG_LEVEL_ERROR) {
+        JF_LOG_ERROR("mpv", "log", "module", prefix, "level",
+                     msg->level ? msg->level : "", "msg", text);
+      } else {
+        JF_LOG_WARN("mpv", "log", "module", prefix, "level",
+                    msg->level ? msg->level : "", "msg", text);
+      }
+    }
+    return;
+  }
+  if (event->event_id == MPV_EVENT_START_FILE) {
+    JF_LOG_INFO("player", "start_file");
+    return;
+  }
   if (event->event_id == MPV_EVENT_FILE_LOADED) {
+    JF_LOG_INFO("player", "file_loaded");
     double pending = 0.0;
     TracksHandler tracks_handler;
     {
@@ -190,6 +219,32 @@ void MpvPlayer::dispatch_event(mpv_handle* mpv, mpv_event* event) {
   }
   if (event->event_id == MPV_EVENT_END_FILE) {
     auto* end = static_cast<mpv_event_end_file*>(event->data);
+    if (end) {
+      const char* reason = "unknown";
+      switch (end->reason) {
+        case MPV_END_FILE_REASON_EOF:
+          reason = "eof";
+          break;
+        case MPV_END_FILE_REASON_STOP:
+          reason = "stop";
+          break;
+        case MPV_END_FILE_REASON_QUIT:
+          reason = "quit";
+          break;
+        case MPV_END_FILE_REASON_ERROR:
+          reason = "error";
+          break;
+        case MPV_END_FILE_REASON_REDIRECT:
+          reason = "redirect";
+          break;
+      }
+      if (end->reason == MPV_END_FILE_REASON_ERROR) {
+        JF_LOG_ERROR("player", "end_file_error", "err",
+                     mpv_error_string(end->error), "code", end->error);
+      } else {
+        JF_LOG_INFO("player", "end_file", "reason", reason);
+      }
+    }
     if (end && end->reason == MPV_END_FILE_REASON_EOF) {
       EndHandler handler;
       {
@@ -486,7 +541,7 @@ bool MpvPlayer::set_osc_enabled(bool enabled) {
 
 void MpvPlayer::apply_osc() {
   mpv_handle* player = nullptr;
-  bool osc_enabled = true;
+  bool osc_enabled = false;
   {
     std::lock_guard<std::mutex> lock(lock_);
     player = player_;
@@ -626,7 +681,8 @@ void MpvPlayer::add_subtitle(const std::string& url, const std::string& title,
     const char* title_c = title.empty() ? "subtitle" : title.c_str();
     const char* args[] = {"sub-add", url.c_str(), flag, title_c, nullptr};
     if (mpv_command(player, args) < 0) {
-      JF_LOG_ERROR("player", "sub_add_failed", "url", url);
+      // Never log the URL itself: it carries api_key.
+      JF_LOG_ERROR("player", "sub_add_failed", "title", title);
     }
   });
 }

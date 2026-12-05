@@ -5,6 +5,7 @@
 #include "jellyfin/parse.hpp"
 #include "model/playback_quality.hpp"
 
+#include <chrono>
 #include <curl/curl.h>
 
 #include <algorithm>
@@ -227,7 +228,12 @@ Client::request(const std::string& method, const std::string& path,
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, body.size());
   }
 
+  const auto started = std::chrono::steady_clock::now();
   const CURLcode rc = curl_easy_perform(curl);
+  const long long duration_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - started)
+          .count();
   long status = 0;
   curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
   curl_slist_free_all(headers);
@@ -242,7 +248,7 @@ Client::request(const std::string& method, const std::string& path,
   if (rc != CURLE_OK) {
     JF_LOG_WARN("http", "request_failed", "method", method, "path", path, "err",
                 curl_easy_strerror(rc), "http",
-                static_cast<long long>(status));
+                static_cast<long long>(status), "duration_ms", duration_ms);
     return {std::nullopt,
             ClientError{std::string("Network error: ") + curl_easy_strerror(rc),
                         status}};
@@ -261,15 +267,24 @@ Client::request(const std::string& method, const std::string& path,
         }
       }
     }
+    JF_LOG_WARN("http", "status_error", "method", method, "path", path,
+                "http", static_cast<long long>(status), "err", msg,
+                "duration_ms", duration_ms);
     return {std::nullopt, ClientError{msg, status}};
   }
 
+  JF_LOG_DEBUG("http", "request", "method", method, "path", path, "http",
+               static_cast<long long>(status), "bytes",
+               static_cast<unsigned long long>(response.size()), "duration_ms",
+               duration_ms);
   if (response.empty()) {
     return {nlohmann::json{}, std::nullopt};
   }
   try {
     return {nlohmann::json::parse(response), std::nullopt};
   } catch (const std::exception& exc) {
+    JF_LOG_WARN("http", "json_parse_failed", "method", method, "path", path,
+                "err", exc.what());
     return {std::nullopt,
             ClientError{std::string("JSON parse error: ") + exc.what(), status}};
   }
